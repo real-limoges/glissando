@@ -14,8 +14,7 @@ CLAUDE.md
 *.pyc
 __pycache__/
 
-# CI build outputs (maturin wheels, coverage report).
-dist/
+# Coverage report from `just coverage`.
 lcov.info
 
 # Accidental root-level npm scaffolding; the published npm package is pkg/.

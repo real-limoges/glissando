@@ -1,69 +1,61 @@
-name: R parity (nightly)
+name: R Parity
 
-# Statistical-correctness gate against the R reference implementations:
-#   - StudentT  vs  gamlss TF()   (like-for-like RS oracle: same μ/σ/ν parameterization)
-#   - other families  vs  mgcv
+# Statistical correctness against the R reference implementations: StudentT
+# against gamlss TF() (same mu, sigma, nu parameterization and RS algorithm),
+# every other family against mgcv. Installing R and its packages is slow, so this
+# runs nightly and on demand and never gates a push.
 #
-# This is intentionally OUT of the per-commit `rust.yml` pipeline: installing R plus
-# arrow / mgcv / gamlss is slow, so it runs on a nightly schedule (and on demand via
-# the "Run workflow" button). It regenerates the reference data with
-# `benchmark/run_comparison.sh`, then runs the otherwise-`#[ignore]`d parity test that
-# reads `benchmark/output/comparison_summary.json` (and writes the gzipped copy
-# that the per-commit gate reads).
-
+# The gate runs `glissando_matches_committed_mgcv_fixture`, which reads the
+# committed benchmark/output/comparison_summary.json.gz. When families or
+# scenarios change, download this run's artifact and commit it to refresh that
+# fixture. The gzipped copy is the one to commit; the plain JSON is over
+# GitHub's 100 MB file limit.
 on:
   schedule:
-    # 06:00 UTC daily.
-    - cron: "0 6 * * *"
+    - cron: "0 6 * * *" # Daily, 06:00 UTC
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
   r-parity:
-    runs-on: ubuntu-latest
+    name: R parity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            build-essential \
-            pkg-config \
-            libopenblas-dev \
-            gfortran
-
-      - name: Set up R
-        uses: r-lib/actions/setup-r@v2
+          sudo apt-get install -y build-essential pkg-config libopenblas-dev gfortran
+      - uses: r-lib/actions/setup-r@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2.14.1
         with:
-          # Posit Public Package Manager serves precompiled Ubuntu binaries, so the
-          # heavy packages (arrow, gamlss) install in seconds instead of compiling.
+          # Posit Public Package Manager serves prebuilt Ubuntu binaries, so
+          # arrow and gamlss install in seconds instead of compiling.
           use-public-rspm: true
-
       - name: Install R packages
-        run: |
-          Rscript -e 'install.packages(c("arrow", "mgcv", "gamlss", "jsonlite"))'
-
-      - name: Install uv (Python orchestrator)
-        uses: astral-sh/setup-uv@v5
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Generate reference data (mgcv + gamlss)
-        run: bash benchmark/run_comparison.sh
-
-      - name: Assert parity against R
-        run: cargo test --test mgcv_reference -- --ignored --nocapture
-
-      - name: Publish the regenerated fixture
-        # The per-commit gate (`glissando_matches_committed_mgcv_fixture` in
-        # rust.yml's suite) checks the *committed* copy of this file. When families
-        # or scenarios change, download this artifact and commit it to refresh that
-        # guardrail. Uploaded on success so only parity-passing data gets promoted.
-        # The gzipped copy is the one to commit; the plain JSON is over GitHub's
-        # 100 MB file limit.
-        uses: actions/upload-artifact@v4
+        run: Rscript -e 'install.packages(c("arrow", "mgcv", "gamlss", "jsonlite"))'
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: just,uv
+      - run: just r-parity
+      # Uploaded only on success, so only parity-passing data gets promoted.
+      - name: Upload the regenerated fixture
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: comparison-summary
           path: benchmark/output/comparison_summary.json.gz
