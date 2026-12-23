@@ -38,7 +38,7 @@ indexmap = { version = "2" }
 ndarray = { version = "0.17" }
 rand = { version = "0.10" }
 rand_distr = { version = "0.6" }
-statrs = { version = "0.18.0" }
+statrs = { version = "0.19.1" }
 thiserror = { version = "2.0" }
 
 # Optional: Linear algebra backends
