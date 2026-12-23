@@ -1,0 +1,34 @@
+# cargo-deny configuration: `cargo deny check`.
+
+# The platforms glissando is built for: the Mac, CI's Ubuntu runners, and the
+# wasm package. Windows dependencies are left out of every check.
+[graph]
+targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "wasm32-unknown-unknown"]
+
+[advisories]
+# Unmaintained crates are reported only when glissando depends on them directly.
+unmaintained = "workspace"
+ignore = []
+
+[licenses]
+# Every license that some dependency needs on its own (not only as one choice
+# of an OR). Add to this list on purpose, never to silence a new crate.
+allow = [
+    "Apache-2.0",
+    "CDLA-Permissive-2.0",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+# Duplicate versions only warn here; scripts/audit-duplicates.sh holds the
+# allowlist that fails on a new one.
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

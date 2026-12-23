@@ -1,265 +1,173 @@
 name: Rust
 
+# Every gating job runs a recipe from the justfile, so the commands live there
+# and the pre-push hook (`just pre-push`) runs the same ones.
+#
+# The weekly run catches what changes without a commit: new RustSec
+# advisories, a new stable Rust with new clippy lints, a runner image update.
 on:
   push:
-    branches: [ "main" ]
+    branches: [main]
   pull_request:
-    branches: [ "main" ]
+  schedule:
+    - cron: "17 6 * * 1" # Mondays, 06:17 UTC
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older run; runs on main finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
-  # Line-coverage floor enforced by the `coverage` job. Bump in lockstep with PRs that add tests.
-  COVERAGE_THRESHOLD: "92"
+  RUST_BACKTRACE: 1
 
 jobs:
-  fmt:
-    runs-on: ubuntu-latest
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          components: rustfmt
-      - run: cargo fmt --check
-
-  clippy:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
+          persist-credentials: false
+      # zstd and lz4 are for the benchmark crate's polars, which clippy --workspace builds.
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            build-essential \
-            pkg-config \
-            libopenblas-dev \
-            gfortran \
-            libzstd-dev \
-            liblz4-dev
-
-      - uses: dtolnay/rust-toolchain@stable
+          sudo apt-get install -y build-essential pkg-config libopenblas-dev gfortran libzstd-dev liblz4-dev
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
-          components: clippy
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: just,cargo-machete
+      - run: just lint
+      - run: just check-fuzz
 
-      - uses: Swatinem/rust-cache@v2
-
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-
-  audit-duplicates:
-    # Fails if `cargo tree --duplicates` lists a crate not on the documented
-    # allowlist (the rand/getrandom chain from upstream version pins). Forces
-    # investigation when a new transitive duplicate appears.
-    runs-on: ubuntu-latest
+  deny:
+    name: Dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: just,cargo-deny
+      - run: just deny
 
+  test:
+    name: Test (OpenBLAS)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            build-essential \
-            pkg-config \
-            libopenblas-dev \
-            gfortran
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      - run: ./scripts/audit-duplicates.sh
-
-  test-openblas:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            build-essential \
-            pkg-config \
-            libopenblas-dev \
-            gfortran
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      - run: cargo test --verbose
+          sudo apt-get install -y build-essential pkg-config libopenblas-dev gfortran
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: just,cargo-nextest
+      - run: just test ci
 
   test-pure-rust:
-    runs-on: ubuntu-latest
+    name: Test (pure Rust)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      # `serialization` too: pure-rust + serialization is the combination the
-      # wasm build uses, and it runs the serde-gated tests natively.
-      - run: cargo test --no-default-features --features pure-rust,serialization --verbose
-
-  check-wasm:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: just,cargo-nextest
+      - run: just test-pure-rust ci
+
+  wasm:
+    name: Wasm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
           targets: wasm32-unknown-unknown
-
-      - uses: Swatinem/rust-cache@v2
-
-      - run: cargo check --target wasm32-unknown-unknown --no-default-features --features wasm
-
-  test-wasm:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
-          targets: wasm32-unknown-unknown
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Install wasm-pack
-        uses: jetli/wasm-pack-action@v0.4.0
-        with:
-          version: 'v0.15.0'
-
-      - run: wasm-pack test --node --no-default-features --features wasm --test wasm
+          tool: just,wasm-pack
+      - run: just check-wasm
+      - run: just test-wasm
 
   test-python:
-    runs-on: ubuntu-latest
+    name: Test (Python)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            build-essential \
-            pkg-config \
-            libopenblas-dev \
-            gfortran
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: '3.11'
-
-      - name: Install Python dependencies
-        run: pip install maturin pytest numpy
-
-      - name: Build wheel
-        run: maturin build --release --features python --out dist
-
-      - name: Install wheel
-        run: pip install --no-index --find-links dist glissando
-
-      - run: pytest python/tests -q
-
-  doctest:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
+          persist-credentials: false
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            build-essential \
-            pkg-config \
-            libopenblas-dev \
-            gfortran
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      - run: cargo test --doc --features openblas,parallel,serialization
+          sudo apt-get install -y build-essential pkg-config libopenblas-dev gfortran
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: just,uv
+      - run: just test-python
 
   coverage:
-    runs-on: ubuntu-latest
+    name: Coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            build-essential \
-            pkg-config \
-            libopenblas-dev \
-            gfortran
-
-      - uses: dtolnay/rust-toolchain@stable
+          sudo apt-get install -y build-essential pkg-config libopenblas-dev gfortran
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
+          toolchain: stable
           components: llvm-tools-preview
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@cargo-llvm-cov
-
-      - name: Generate coverage
-        run: |
-          cargo llvm-cov --workspace \
-            --features openblas,parallel,serialization \
-            --ignore-filename-regex '(wasm|python)\.rs$|benchmark/' \
-            --lcov --output-path lcov.info \
-            --fail-under-lines $COVERAGE_THRESHOLD
-
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: just,cargo-llvm-cov
+      - run: just coverage
       - name: Upload to Codecov
         if: ${{ !cancelled() }}
-        uses: codecov/codecov-action@v4
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: lcov.info
           fail_ci_if_error: false
-
-  bench-regression:
-    # Log-only perf signal (nothing is posted). Runs on main pushes (so we always have a fresh baseline)
-    # and manual dispatch. Skipped on PRs to keep latency low — the noise floor on hosted
-    # runners makes hard thresholds flaky, so this is a non-blocking advisory.
-    # Uses --noise-threshold 0.10 because the baseline and the current run land on
-    # different physical VMs; cross-VM bias routinely shows ±5–10% on these microbenchmarks,
-    # which is systematic (not sampling noise), so more iterations would not shrink it.
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            build-essential \
-            pkg-config \
-            libopenblas-dev \
-            gfortran
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Restore Criterion baseline
-        uses: actions/cache@v4
-        with:
-          path: target/criterion
-          # Keyed per commit: actions/cache never overwrites an existing key, so a
-          # lockfile-only key would freeze the first baseline forever. restore-keys
-          # picks up the most recent one.
-          key: criterion-${{ runner.os }}-${{ github.sha }}
-          restore-keys: |
-            criterion-${{ runner.os }}-
-
-      - name: Run benches with baseline diff
-        run: cargo bench --bench derivatives -- --save-baseline current --noise-threshold 0.10

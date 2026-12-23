@@ -73,6 +73,24 @@ Build arrays through the re-exported `glissando::ndarray`; a different `ndarray`
 Runnable examples are under `examples/` (`cargo run --example quickstart`).
 [`benchmark/`](benchmark/README.md) validates fits against R's `mgcv` and `gamlss` across 25 scenarios.
 
+## Development
+
+Turn on the pre-push hook once per clone:
+
+```sh
+just hooks
+```
+
+The hook runs `just pre-push`, the same recipes CI runs: formatting, clippy, `cargo deny`, the test suites on both backends, the wasm and Python bindings, and coverage.
+Run it by hand before pushing:
+
+```sh
+just pre-push
+```
+
+It needs `cargo-nextest`, `cargo-deny`, `cargo-machete`, `cargo-llvm-cov`, `wasm-pack`, `uv`, and OpenBLAS.
+`just --list` shows every recipe, including the scheduled `fuzz`, `r-parity`, and `bench` runs.
+
 ## License
 
 MIT

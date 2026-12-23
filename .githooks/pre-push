@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Every check a push must pass: `just pre-push`. CI runs the same recipes.
+# Enable with `just hooks` (git config core.hooksPath .githooks).
+# Skip one push with `git push --no-verify`.
+set -euo pipefail
+
+if ! command -v just > /dev/null; then
+    echo "pre-push: needs just (brew install just)" >&2
+    exit 1
+fi
+
+exec just pre-push

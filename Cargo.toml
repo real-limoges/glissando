@@ -104,3 +104,8 @@ members = ["benchmark"]
 # `fuzz/` is its own cargo-fuzz workspace (nightly-only, libfuzzer); keep it out of
 # the main workspace so stable `cargo build`/`cargo test` never touch it.
 exclude = ["fuzz"]
+
+# The getrandom pair is never named in code; it exists to turn on the wasm feature
+# of each major (see [dependencies]).
+[package.metadata.cargo-machete]
+ignored = ["getrandom", "getrandom_02"]
