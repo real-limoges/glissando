@@ -4,4 +4,3 @@
 # artifacts/ are always generated.
 /target
 /artifacts
-Cargo.lock
