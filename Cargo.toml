@@ -43,7 +43,7 @@ thiserror = { version = "2.0" }
 
 # Optional: Linear algebra backends
 ndarray-linalg = { version = "0.18", features = ["openblas-system"], optional = true }
-nalgebra = { version = "0.33", optional = true }
+nalgebra = { version = "0.35", optional = true }
 
 # Optional: Parallelism
 rayon = { version = "1.11", optional = true }
