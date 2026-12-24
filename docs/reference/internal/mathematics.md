@@ -5,12 +5,6 @@ This document works through the mathematics behind the GAMLSS implementation in 
 > Generated PDF: run `bash docs/reference/internal/build-math-pdf.sh` to produce `docs/reference/internal/mathematics.pdf` (numbered, hyperlinked, with a table of contents).
 > The PDF build uses pandoc + xelatex; see the script header for details.
 
-## Corrections
-
-- **2026-09-30:** Source paths updated for the move away from `mod.rs` files: `src/fitting/mod.rs` is now `src/fitting.rs` and `src/distributions/mod.rs` is now `src/distributions.rs`.
-  The trait method the text called `derivatives` is `theta_derivatives` (natural scale); the structural wrappers override `eta_derivatives` instead.
-  The defaults live at `src/fitting.rs:38-39`.
-
 ---
 
 ## 1. Distribution Derivatives and Distributional Functions
@@ -27,7 +21,7 @@ These quantities drive the penalized iteratively reweighted least squares (P-IRL
 - **Fisher information** $w = I_\eta$: Expected curvature (used as weight in IRLS)
 - **Working response** $z = \eta + u/w$: Adjusted target for the weighted least squares problem
 
-For each distribution we derive these quantities, then carry them through the link function with the chain rule.
+Each distribution's subsection derives these quantities, then carries them through the link function with the chain rule.
 
 > **Which scale the code returns.** Each subsection below derives the natural-scale pair $(\partial\ell/\partial\theta,\; i_\theta)$ and then folds in the family's **default** link to reach $(u, w)$.
 > `Distribution::theta_derivatives` returns only the first of those; the fold is applied generically, once, against the link the caller selected.
@@ -62,7 +56,7 @@ $$
 I_\mu = \mathbb{E}\left[-\frac{\partial^2 \ell}{\partial \mu^2}\right] = \frac{1}{\sigma^2}
 $$
 
-Since we use identity link ($\eta = \mu$), no chain rule needed:
+With the identity link ($\eta = \mu$), no chain rule is needed:
 $$
 u_\mu = \frac{y - \mu}{\sigma^2}, \quad w_\mu = \frac{1}{\sigma^2}
 $$
@@ -406,7 +400,7 @@ $$
 \frac{\partial \ell}{\partial \eta_\mu} = \mu \cdot \frac{\partial \ell}{\partial \mu} = \frac{\mu(y - \mu)}{1 + \sigma\mu}
 $$
 
-However, in IRLS we use the observed Fisher information $w_\mu = \frac{\mu}{1 + \sigma\mu}$, giving working response:
+However, IRLS here uses the observed Fisher information $w_\mu = \frac{\mu}{1 + \sigma\mu}$, giving working response:
 $$
 u_\mu = \frac{y - \mu}{1 + \sigma\mu}, \quad w_\mu = \frac{\mu}{1 + \sigma\mu}
 $$
@@ -687,7 +681,7 @@ $$
 $$
 (The exact gamlss density truncates the lower tail at $y = 0$ and renormalizes by $\Phi(1/(\sigma|\nu|))$; in the usual regime $1/(\sigma|\nu|)$ is large so $\Phi \approx 1$ and the correction is negligible, so the implementation uses the un-truncated form.)
 
-By the definition of $z$ we have the identity $T \equiv (y/\mu)^\nu = 1 + \nu\sigma z$, which simplifies the score functions.
+The definition of $z$ gives the identity $T \equiv (y/\mu)^\nu = 1 + \nu\sigma z$, which simplifies the score functions.
 
 #### First Derivatives (Score Functions)
 
@@ -770,7 +764,7 @@ The exact $\tau$ Fisher information uses the $\mathrm{Gamma}(1/\tau, 1)$ moments
 
 ### [WORKED-EXAMPLE] Example: Computing Derivatives for Gaussian Data
 
-Suppose we have data $y = [2.1, 1.9, 3.2]$ and current parameter estimates $\mu = [2.0, 2.0, 3.0]$, $\sigma = [0.5, 0.5, 0.5]$.
+Suppose the data are $y = [2.1, 1.9, 3.2]$ and the current parameter estimates are $\mu = [2.0, 2.0, 3.0]$, $\sigma = [0.5, 0.5, 0.5]$.
 
 **For $\mu$ (identity link)**:
 
@@ -1460,7 +1454,7 @@ $$
 
 where $S_{\text{block}}$ is the $(n_{\text{splines}} \times n_{\text{splines}})$ penalty for the spline coefficients.
 
-**Efficient Storage**: Instead of storing the full $p \times p$ matrix (mostly zeros), we store:
+**Efficient Storage**: Instead of storing the full $p \times p$ matrix (mostly zeros), I store:
 - `block`: The non-zero sub-matrix $S_{\text{block}}$
 - `offset`: Starting index in the full coefficient vector
 - `full_dim`: Total dimension $p$
@@ -1587,7 +1581,7 @@ All six are selectable by name (`"probit"`, `"cloglog"`, `"inverse"`, `"inverse_
 
 ### Chain Rule for Link Functions
 
-When modeling parameter $\theta$ with link function $g$, we have $\eta = g(\theta)$.
+When parameter $\theta$ is modeled with link function $g$, $\eta = g(\theta)$.
 The score and Fisher information transform as:
 
 $$
@@ -1618,10 +1612,10 @@ $$
 The rule above is applied **once, generically**, and not inside the families.
 Two trait methods split the work:
 
-- `Distribution::derivatives(y, params)` returns the **natural-scale** pair $(\partial\ell/\partial\theta,\; i_\theta)$.
+- `Distribution::theta_derivatives(y, params)` returns the **natural-scale** pair $(\partial\ell/\partial\theta,\; i_\theta)$.
   It knows nothing about links.
 - `Distribution::eta_derivatives(y, params, ctx)` returns the $\eta$-scale pair $(u, w)$ that the Fisher-scoring step consumes.
-  Almost every family implements it as `chain_to_eta(self.derivatives(y, params)?, ctx)`, which applies $u = \mu_\eta \cdot \partial\ell/\partial\theta$ and $w = \mu_\eta^2 \, i_\theta$ using the $\mu_\eta = \mathrm{d}\theta/\mathrm{d}\eta$ carried in the `LinkContext` that `scoring::step` builds from the model's live $\eta$ and the link the caller selected.
+  Almost every family implements it as `chain_to_eta(self.theta_derivatives(y, params)?, ctx)`, which applies $u = \mu_\eta \cdot \partial\ell/\partial\theta$ and $w = \mu_\eta^2 \, i_\theta$ using the $\mu_\eta = \mathrm{d}\theta/\mathrm{d}\eta$ carried in the `LinkContext` that `scoring::step` builds from the model's live $\eta$ and the link the caller selected.
 
 The per-family sections in §6 derive both scales.
 Where they show an $\eta$-scale $u$ or $w$, read it as *what the generic rule produces under that family's default link*, not as what the code returns.
@@ -1696,7 +1690,7 @@ $$
 
 ## 8. GCV Gradient for Smoothing Parameter Optimization
 
-We minimize the GCV score with L-BFGS.
+I minimize the GCV score with L-BFGS.
 The rest of this section derives the gradient with respect to $\log(\lambda_j)$.
 
 ### Setup
@@ -1732,7 +1726,7 @@ $$
 
 ### Chain Rule for Log-Space
 
-Since we optimize in log-space:
+Since the optimization runs in log-space:
 $$
 \frac{\partial \text{GCV}}{\partial \log(\lambda_j)} = \lambda_j \cdot \frac{\partial \text{GCV}}{\partial \lambda_j}
 $$
@@ -1787,11 +1781,11 @@ $$
 A^{-1} = (L^T)^{-1} L^{-1}
 $$
 
-We compute $L^{-1}$ via triangular inversion, then form $(L^{-1})^T L^{-1}$.
+I compute $L^{-1}$ via triangular inversion, then form $(L^{-1})^T L^{-1}$.
 
 #### Gradient Computation for GCV
 
-For GCV optimization, we need $\frac{\partial \text{EDF}}{\partial \lambda_j}$:
+GCV optimization needs $\frac{\partial \text{EDF}}{\partial \lambda_j}$:
 $$
 \frac{\partial \text{EDF}}{\partial \lambda_j} = -\text{tr}(V S_j V X^T W X)
 $$
@@ -2217,7 +2211,7 @@ A reverse index from each mathematical concept to the code that implements it, f
 | Penalty grouped pseudo-determinant / pseudo-inverse ([REML-LAML]) | `src/fitting/solver.rs` (`penalty_eigen`, `penalty_nonzero_block_range`) |
 | Fellner–Schall iteration ([FELLNER-SCHALL]) | `src/fitting/solver.rs` (`run_optimization_fellner_schall`) |
 | `SmoothingCriterion` enum ([REML-LAML]) | `src/fitting.rs` |
-| Defaults (`max_iterations=200`, `tolerance=1e-3`) | `src/fitting.rs:38-39` |
+| Defaults (`max_iterations=200`, `tolerance=1e-3`) | `src/fitting.rs` (`DEFAULT_MAX_ITER`, `DEFAULT_TOLERANCE`) |
 | Diagnostics (AIC/BIC/EDF/residuals, §11) | `src/fitting/diagnostics.rs` |
 
 ---
